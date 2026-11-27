@@ -5,10 +5,15 @@ Execution phases are owned by pi-norm-spec
 
 - [x] Phase 1 — extraction, golden gates, governance, crates.io `0.1.0`
       (2026-10-24).
-- [ ] Phase 2 — pi-norm-spec adopts the SDK behind byte-identical output
-      gates.
-- [ ] Phase 3 — multi-target and layout-index adoption through the SDK;
-      dsh-norm-spec swaps onto the same version on its own track.
+- [x] Phase 2 — pi-norm-spec adopted `=0.1.0` in `0.1.0-beta.2` behind
+      byte-identical output gates.
+- [x] Phase 3 — pi-norm-spec shipped multi-target context and the layout
+      index through the SDK in `0.1.0-beta.3`. dsh-norm-spec adopted the
+      same SDK version on its own track in `0.2.3`.
 
-Post-`0.2.0` upstream: merge semantics migrate into norm-spec `collect/v2`
-per pi-norm-spec WS-E, shrinking this crate to pure projection.
+Once norm-spec ships `collect/v2` under D020 after stable
+promotion, adapt the SDK projection to consume the upstream per-target
+chains and shared references. Use the two adapter golden outputs to
+verify the migration, then let each adapter adopt the new SDK release
+and upstream pin under its own host gates.
+[Upstream decision records](https://github.com/CyanoOrg/norm-spec/blob/main/docs/decisions.md)
