@@ -5,6 +5,22 @@ preparation.
 
 ## [Unreleased]
 
+### Added
+
+- `NormCompatibility.conformanceSuites` (`#[serde(default)]`): norm-spec
+  `0.2.0` lists every shipped suite there while the primary `conformance`
+  object stays the frozen A1 identity; handshakes without the field still
+  parse (D002).
+- Strict `norm-spec/collect/v2` mirrors: `NormCollectV2Response`,
+  `NormCollectedScope`, `NormCollectedEntry` (`path` and `digest` always,
+  `frontmatter` and `body` only on a full entry).
+- `MultiPromptContext::from_batch`: project one batch response into the same
+  versioned `MultiPromptContext` the per-target `collect/v1` merge renders —
+  request order, full content once, `shared` markers at every reference
+  position. Fails closed with `{product}/context/protocol` on the wrong
+  `apiVersion` and `{product}/context/reference` on a dangling reference.
+  Equivalence with `from_collections` is locked for both adapter identities.
+
 ## [0.1.0] - 2026-10-24
 
 ### Added

@@ -1,10 +1,10 @@
 //! Deterministic multi-scope prompt context over normalized norm-spec output.
 
-use std::fmt;
+use std::{collections::HashSet, fmt};
 
 use serde::Serialize;
 
-use crate::{AdapterIdentity, NormCollectResponse};
+use crate::{AdapterIdentity, NORM_COLLECT_V2_API, NormCollectResponse, NormCollectV2Response};
 
 /// Maximum UTF-8 size of one rendered multi-target prompt.
 pub const MAX_MULTI_PROMPT_BYTES: usize = 256 * 1024;
@@ -40,7 +40,7 @@ impl std::error::Error for MultiPromptContextError {}
 
 /// One convention inside a scope: full content on first appearance, a
 /// shared marker in every later scope that also collects it (dsh-norm-spec
-/// D016 semantics).
+/// D016 semantics; norm-spec D020 names it a reference).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MultiScopeConvention {
@@ -84,49 +84,184 @@ pub struct MultiPromptContext {
     pub prompt: Option<String>,
 }
 
+/// One scope's chain before rendering: `None` marks a shared marker.
+struct PlannedEntry {
+    path: String,
+    content: Option<(serde_json::Value, String)>,
+}
+
+struct PlannedScope {
+    target: String,
+    entries: Vec<PlannedEntry>,
+}
+
+impl PlannedScope {
+    fn into_context(self) -> MultiScopeContext {
+        let convention_paths = self
+            .entries
+            .iter()
+            .map(|entry| entry.path.clone())
+            .collect();
+        let conventions = self
+            .entries
+            .into_iter()
+            .map(|entry| match entry.content {
+                Some((frontmatter, body)) => MultiScopeConvention {
+                    path: entry.path,
+                    frontmatter: Some(frontmatter),
+                    body: Some(body),
+                    shared: None,
+                },
+                None => MultiScopeConvention {
+                    path: entry.path,
+                    frontmatter: None,
+                    body: None,
+                    shared: Some(true),
+                },
+            })
+            .collect();
+        MultiScopeContext {
+            target: self.target,
+            convention_paths,
+            conventions,
+        }
+    }
+}
+
+/// The one merge rule both inputs share: a path renders in full the first
+/// time it is seen, in request order, and as a shared marker afterwards.
+struct MergeState {
+    seen: HashSet<String>,
+}
+
+impl MergeState {
+    fn new() -> Self {
+        Self {
+            seen: HashSet::new(),
+        }
+    }
+
+    fn full(&mut self, path: &str, content: Option<(serde_json::Value, String)>) -> PlannedEntry {
+        let is_first = self.seen.insert(path.to_owned());
+        PlannedEntry {
+            path: path.to_owned(),
+            content: if is_first { content } else { None },
+        }
+    }
+
+    fn reference(&self, path: &str) -> Result<PlannedEntry, &'static str> {
+        if self.seen.contains(path) {
+            Ok(PlannedEntry {
+                path: path.to_owned(),
+                content: None,
+            })
+        } else {
+            Err("reference entry names a path no earlier scope rendered in full")
+        }
+    }
+}
+
 impl MultiPromptContext {
-    /// Merge the collections of a bounded target set, in request order.
+    /// Merge the `collect/v1` collections of a bounded target set, in request
+    /// order.
     ///
     /// # Errors
     ///
     /// Returns a stable error if deterministic JSON serialization fails or
-    /// the complete prompt would exceed [`MAX_MULTI_PROMPT_BYTES`]. Content
+    /// the complete prompt would exceed `MAX_MULTI_PROMPT_BYTES`. Content
     /// is never truncated.
     pub fn from_collections(
         identity: &AdapterIdentity,
         root: impl Into<String>,
         collections: &[NormCollectResponse],
     ) -> Result<Self, MultiPromptContextError> {
-        let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
-        let mut scopes = Vec::with_capacity(collections.len());
-        for collection in collections {
-            let mut conventions = Vec::with_capacity(collection.norms.len());
-            let mut convention_paths = Vec::with_capacity(collection.norms.len());
-            for convention in &collection.norms {
-                convention_paths.push(convention.path.clone());
-                if !seen.insert(convention.path.as_str()) {
-                    conventions.push(MultiScopeConvention {
-                        path: convention.path.clone(),
-                        frontmatter: None,
-                        body: None,
-                        shared: Some(true),
-                    });
-                    continue;
+        let mut merge = MergeState::new();
+        let scopes = collections
+            .iter()
+            .map(|collection| {
+                let entries = collection
+                    .norms
+                    .iter()
+                    .map(|convention| {
+                        merge.full(
+                            &convention.path,
+                            Some((convention.frontmatter.clone(), convention.body.clone())),
+                        )
+                    })
+                    .collect();
+                PlannedScope {
+                    target: collection.target.clone(),
+                    entries,
                 }
-                conventions.push(MultiScopeConvention {
-                    path: convention.path.clone(),
-                    frontmatter: Some(convention.frontmatter.clone()),
-                    body: Some(convention.body.clone()),
-                    shared: None,
-                });
-            }
-            scopes.push(MultiScopeContext {
-                target: collection.target.clone(),
-                convention_paths,
-                conventions,
+            })
+            .collect();
+        Self::render(identity, root, scopes)
+    }
+
+    /// Project one `collect/v2` batch response, in request order.
+    ///
+    /// The result is the same `MultiPromptContext` `from_collections` renders
+    /// for the equivalent per-target `collect/v1` responses: full content
+    /// once, `shared` markers at every reference position. Digests are not
+    /// projected.
+    ///
+    /// # Errors
+    ///
+    /// Returns `{product}/context/protocol` when `apiVersion` is not
+    /// `norm-spec/collect/v2`, `{product}/context/reference` when a reference
+    /// entry names a path no earlier scope rendered in full, and the
+    /// serialization or size errors of `from_collections`.
+    pub fn from_batch(
+        identity: &AdapterIdentity,
+        root: impl Into<String>,
+        response: &NormCollectV2Response,
+    ) -> Result<Self, MultiPromptContextError> {
+        if response.api_version != NORM_COLLECT_V2_API {
+            return Err(MultiPromptContextError {
+                code: format!("{}/context/protocol", identity.product),
+                message: format!(
+                    "batch collect response is {}; expected {NORM_COLLECT_V2_API}",
+                    response.api_version
+                ),
             });
         }
+        let mut merge = MergeState::new();
+        let mut scopes = Vec::with_capacity(response.scopes.len());
+        for scope in &response.scopes {
+            let mut entries = Vec::with_capacity(scope.norms.len());
+            for entry in &scope.norms {
+                let planned = if entry.is_reference() {
+                    merge
+                        .reference(&entry.path)
+                        .map_err(|reason| MultiPromptContextError {
+                            code: format!("{}/context/reference", identity.product),
+                            message: format!("scope {} {reason}: {}", scope.target, entry.path),
+                        })?
+                } else {
+                    merge.full(
+                        &entry.path,
+                        entry.frontmatter.clone().zip(entry.body.clone()),
+                    )
+                };
+                entries.push(planned);
+            }
+            scopes.push(PlannedScope {
+                target: scope.target.clone(),
+                entries,
+            });
+        }
+        Self::render(identity, root, scopes)
+    }
 
+    fn render(
+        identity: &AdapterIdentity,
+        root: impl Into<String>,
+        planned: Vec<PlannedScope>,
+    ) -> Result<Self, MultiPromptContextError> {
+        let scopes: Vec<MultiScopeContext> = planned
+            .into_iter()
+            .map(PlannedScope::into_context)
+            .collect();
         if scopes.iter().all(|scope| scope.conventions.is_empty()) {
             return Ok(Self {
                 api_version: identity.prompt_context_multi_api,
@@ -193,7 +328,10 @@ mod tests {
     use serde_json::json;
 
     use super::{MAX_MULTI_PROMPT_BYTES, MultiPromptContext};
-    use crate::{AdapterIdentity, NormCollectResponse, NormCollectedConvention};
+    use crate::{
+        AdapterIdentity, NormCollectResponse, NormCollectV2Response, NormCollectedConvention,
+        NormCollectedEntry, NormCollectedScope,
+    };
 
     /// Golden identity: preserves the exact dsh-norm-spec 0.2.1 output this
     /// module was extracted from.
@@ -312,4 +450,116 @@ mod tests {
             .unwrap_or_else(|error| panic!("second: {error}"));
         assert_eq!(first, second);
     }
+
+    type BatchNorm<'a> = (&'a str, &'a str, bool);
+
+    fn batch(scopes: &[(&str, &[BatchNorm])]) -> NormCollectV2Response {
+        NormCollectV2Response {
+            api_version: "norm-spec/collect/v2".to_owned(),
+            root: ".".to_owned(),
+            scopes: scopes
+                .iter()
+                .map(|(target, norms)| NormCollectedScope {
+                    target: (*target).to_owned(),
+                    norms: norms
+                        .iter()
+                        .map(|(path, body, full)| NormCollectedEntry {
+                            path: (*path).to_owned(),
+                            digest: format!("sha256:{}", "0".repeat(64)),
+                            frontmatter: (*full).then(|| json!({"metadata": {"layer": "demo"}})),
+                            body: (*full).then(|| (*body).to_owned()),
+                        })
+                        .collect(),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn batch_projection_equals_the_v1_merge_byte_for_byte() {
+        let collections = vec![
+            collection(
+                "docs",
+                &[("docs/.norm", "docs body"), (".norm", "root body")],
+            ),
+            collection(
+                "crates",
+                &[("crates/.norm", "crates body"), (".norm", "root body")],
+            ),
+            collection(".", &[(".norm", "root body")]),
+        ];
+        let response = batch(&[
+            (
+                "docs",
+                &[
+                    ("docs/.norm", "docs body", true),
+                    (".norm", "root body", true),
+                ],
+            ),
+            (
+                "crates",
+                &[("crates/.norm", "crates body", true), (".norm", "", false)],
+            ),
+            (".", &[(".norm", "", false)]),
+        ]);
+        for identity in [&DSH, &super::tests_identity::PI] {
+            let merged = MultiPromptContext::from_collections(identity, ".", &collections)
+                .unwrap_or_else(|error| panic!("merge: {error}"));
+            let projected = MultiPromptContext::from_batch(identity, ".", &response)
+                .unwrap_or_else(|error| panic!("batch: {error}"));
+            assert_eq!(
+                projected, merged,
+                "identities must agree for {}",
+                identity.product
+            );
+            assert_eq!(projected.prompt, merged.prompt);
+        }
+    }
+
+    #[test]
+    fn empty_batch_scopes_stay_empty_and_all_empty_renders_nothing() {
+        let response = batch(&[("docs", &[]), (".", &[])]);
+        let context = MultiPromptContext::from_batch(&DSH, ".", &response)
+            .unwrap_or_else(|error| panic!("empty batch: {error}"));
+        assert_eq!(context.scopes.len(), 2);
+        assert!(
+            context
+                .scopes
+                .iter()
+                .all(|scope| scope.conventions.is_empty())
+        );
+        assert!(context.prompt.is_none());
+    }
+
+    #[test]
+    fn batch_rejects_the_wrong_protocol_and_dangling_references() {
+        let mut wrong = batch(&[("docs", &[(".norm", "root", true)])]);
+        wrong.api_version = "norm-spec/collect/v1".to_owned();
+        let Err(error) = MultiPromptContext::from_batch(&DSH, ".", &wrong) else {
+            panic!("wrong protocol must fail");
+        };
+        assert_eq!(error.code(), "dsh-norm-spec/context/protocol");
+
+        let dangling = batch(&[("docs", &[(".norm", "", false)])]);
+        let Err(error) = MultiPromptContext::from_batch(&DSH, ".", &dangling) else {
+            panic!("dangling reference must fail");
+        };
+        assert_eq!(error.code(), "dsh-norm-spec/context/reference");
+    }
+}
+
+#[cfg(test)]
+mod tests_identity {
+    use crate::AdapterIdentity;
+
+    /// Golden identity for the second adapter, used by the equivalence test.
+    pub(super) const PI: AdapterIdentity = AdapterIdentity {
+        product: "pi-norm-spec",
+        prompt_context_api: "pi-norm-spec/prompt-context/v1",
+        prompt_context_multi_api: "pi-norm-spec/prompt-context-multi/v1",
+        layout_index_api: "pi-norm-spec/layout-index/v1",
+        context_marker: "PI_NORM_SPEC_CONTEXT_V1",
+        context_multi_marker: "PI_NORM_SPEC_CONTEXT_MULTI_V1",
+        layout_index_marker: "PI_NORM_LAYOUT_INDEX_V1",
+    };
 }

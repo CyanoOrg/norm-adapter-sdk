@@ -2,6 +2,15 @@
 
 ## Resume here
 
+- D002 is implemented on branch `feat/collect-v2-batch-projection` (2026-12-02):
+  `NormCompatibility.conformanceSuites` (`#[serde(default)]`, strict as
+  before), the `collect/v2` mirrors, and `MultiPromptContext::from_batch`,
+  which projects one batch response into the same `MultiPromptContext` the
+  per-target `collect/v1` merge renders. The migration gate is byte-for-byte
+  equivalence under both identities; `from_batch` fails closed on the wrong
+  protocol and on a reference whose path no earlier scope rendered in full.
+  Gates: fmt, strict Clippy, rustdoc, 25 tests. Next: `0.2.0` release
+  preparation after the PR merges, then the adapters' WS3/WS-E adoptions.
 - `norm-adapter-engine` `0.1.0` is on crates.io and GitHub Releases from
   the exact signed tagged candidate `34ef0f5`.
   [SDK 0.1.0 release](https://github.com/CyanoOrg/norm-adapter-sdk/releases/tag/v0.1.0)

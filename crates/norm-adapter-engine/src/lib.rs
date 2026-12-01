@@ -26,7 +26,8 @@ pub use multi_prompt_context::{
     MultiScopeConvention,
 };
 pub use norm_protocol::{
-    NormCollectResponse, NormCollectedConvention, NormCompatibility, NormConformanceCandidate,
+    NORM_COLLECT_V2_API, NormCollectResponse, NormCollectV2Response, NormCollectedConvention,
+    NormCollectedEntry, NormCollectedScope, NormCompatibility, NormConformanceCandidate,
     NormConformanceFailure, NormConformanceIdentity, NormConformanceIssue, NormConformanceReport,
     NormConformanceSuite, NormConformanceSummary, NormDiagnostic, NormErrorDetail,
     NormErrorResponse, NormProductIdentity, NormRustApiIdentity, NormScanCoverage, NormScanNaming,

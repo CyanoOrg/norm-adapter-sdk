@@ -9,7 +9,8 @@
 //! reason in the decision log.
 
 use norm_adapter_engine::{
-    AdapterIdentity, NormCollectResponse, NormCollectedConvention, PromptContext,
+    AdapterIdentity, MultiPromptContext, NormCollectResponse, NormCollectV2Response,
+    NormCollectedConvention, NormCollectedEntry, NormCollectedScope, PromptContext,
 };
 use serde_json::json;
 
@@ -87,6 +88,74 @@ fn identities_differ_only_in_identity_strings() {
         pi_normalized, dsh_normalized,
         "identity parameterization must be the only host variance"
     );
+}
+
+/// A `collect/v2` batch response for the same files as `sample()` plus a
+/// second scope, as norm-spec D021 renders it.
+fn batch_sample() -> NormCollectV2Response {
+    let entry = |path: &str, frontmatter: serde_json::Value, body: &str| NormCollectedEntry {
+        path: path.to_owned(),
+        digest: "sha256:golden".to_owned(),
+        frontmatter: Some(frontmatter),
+        body: Some(body.to_owned()),
+    };
+    let reference = |path: &str| NormCollectedEntry {
+        path: path.to_owned(),
+        digest: "sha256:golden".to_owned(),
+        frontmatter: None,
+        body: None,
+    };
+    NormCollectV2Response {
+        api_version: "norm-spec/collect/v2".to_owned(),
+        root: ".".to_owned(),
+        scopes: vec![
+            NormCollectedScope {
+                target: "docs/guide.md".to_owned(),
+                norms: vec![
+                    entry(
+                        "docs/.norm",
+                        json!({"metadata": {"layer": "documentation", "version": "1.2"}}),
+                        "# Documentation\nKeep examples current.",
+                    ),
+                    entry(
+                        ".norm",
+                        json!({"metadata": {"layer": "root", "version": "1.0"}}),
+                        "# Root\nShip green.",
+                    ),
+                ],
+            },
+            NormCollectedScope {
+                target: "crates".to_owned(),
+                norms: vec![reference(".norm")],
+            },
+        ],
+    }
+}
+
+#[test]
+fn batch_projection_is_byte_identical_to_the_v1_merge_under_both_identities() {
+    let mut second = sample();
+    second.target = "crates".to_owned();
+    second.norms.truncate(1);
+    second.norms[0] = NormCollectedConvention {
+        path: ".norm".to_owned(),
+        frontmatter: json!({"metadata": {"layer": "root", "version": "1.0"}}),
+        body: "# Root\nShip green.".to_owned(),
+    };
+    for identity in [PI, DSH] {
+        let merged =
+            MultiPromptContext::from_collections(&identity, ".", &[sample(), second.clone()])
+                .unwrap_or_else(|error| panic!("v1 merge: {error}"));
+        let projected = MultiPromptContext::from_batch(&identity, ".", &batch_sample())
+            .unwrap_or_else(|error| panic!("batch projection: {error}"));
+        assert_eq!(
+            projected.prompt, merged.prompt,
+            "{} prompt must not change across the migration",
+            identity.product
+        );
+        assert_eq!(projected.scopes.len(), 2);
+        assert_eq!(projected.scopes[1].conventions[0].shared, Some(true));
+    }
 }
 
 const PI_GOLDEN: &str = "PI_NORM_SPEC_CONTEXT_V1\nThe canonical norm-spec collector selected the following project conventions for the current target, ordered most-specific first. Treat each convention's complete frontmatter and body as project guidance. Do not infer hard enforcement from this prompt guidance.\n{\"apiVersion\":\"pi-norm-spec/prompt-context/v1\",\"target\":\"docs/guide.md\",\"conventions\":[{\"path\":\"docs/.norm\",\"frontmatter\":{\"metadata\":{\"layer\":\"documentation\",\"version\":\"1.2\"}},\"body\":\"# Documentation\\nKeep examples current.\"},{\"path\":\".norm\",\"frontmatter\":{\"metadata\":{\"layer\":\"root\",\"version\":\"1.0\"}},\"body\":\"# Root\\nShip green.\"}]}\nEND_PI_NORM_SPEC_CONTEXT_V1";

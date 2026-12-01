@@ -58,9 +58,16 @@ pub struct NormCompatibility {
     pub rust_api: NormRustApiIdentity,
     /// Supported machine APIs.
     pub machine_apis: Vec<String>,
-    /// Frozen conformance identity.
+    /// Frozen conformance identity of the primary suite.
     pub conformance: NormConformanceIdentity,
+    /// Every suite the upstream ships, primary first. norm-spec `0.2.0` added
+    /// this array; handshakes without it (rc.1, `0.1.0`) parse as empty.
+    #[serde(default, rename = "conformanceSuites")]
+    pub conformance_suites: Vec<NormConformanceIdentity>,
 }
+
+/// Machine API identifier of norm-spec batch (multi-target) collect.
+pub const NORM_COLLECT_V2_API: &str = "norm-spec/collect/v2";
 
 /// One collected convention returned by norm-spec.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -87,6 +94,59 @@ pub struct NormCollectResponse {
     pub target: String,
     /// Conventions ordered from most-specific to least-specific.
     pub norms: Vec<NormCollectedConvention>,
+}
+
+/// One entry in a `norm-spec/collect/v2` scope chain (norm-spec D021).
+///
+/// Every entry carries `path` and `digest` (`sha256:` plus lowercase hex of
+/// the raw file bytes). A full entry also carries the parsed `frontmatter`
+/// and `body`; a reference entry, naming a file an earlier scope rendered in
+/// full, carries only the identity.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct NormCollectedEntry {
+    /// Root-relative portable path.
+    pub path: String,
+    /// Portable content digest of the raw file bytes.
+    pub digest: String,
+    /// Parsed YAML frontmatter as JSON data; absent on a reference entry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frontmatter: Option<Value>,
+    /// Trimmed Markdown body; absent on a reference entry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+}
+
+impl NormCollectedEntry {
+    /// Whether this entry only references a file an earlier scope carried in
+    /// full.
+    #[must_use]
+    pub const fn is_reference(&self) -> bool {
+        self.frontmatter.is_none()
+    }
+}
+
+/// One target's convention chain in a `norm-spec/collect/v2` response.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct NormCollectedScope {
+    /// Normalized target directory relative to the root; `.` for the root.
+    pub target: String,
+    /// Chain entries ordered most-specific-first, including references.
+    pub norms: Vec<NormCollectedEntry>,
+}
+
+/// Successful norm-spec batch (multi-target) collection response.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NormCollectV2Response {
+    /// Collect response protocol, `norm-spec/collect/v2`.
+    #[serde(rename = "apiVersion")]
+    pub api_version: String,
+    /// Root marker used by upstream portable paths.
+    pub root: String,
+    /// One scope per surviving target, in request order.
+    pub scopes: Vec<NormCollectedScope>,
 }
 
 /// Stable norm-spec validation diagnostic.
@@ -372,7 +432,10 @@ pub struct NormConformanceReport {
 
 #[cfg(test)]
 mod tests {
-    use super::NormScanResponse;
+    use super::{
+        NORM_COLLECT_V2_API, NormCollectV2Response, NormCollectedEntry, NormCompatibility,
+        NormScanResponse,
+    };
 
     #[test]
     fn scan_response_parses_the_snake_case_wire_format() {
@@ -421,5 +484,111 @@ mod tests {
             "norm_coverage": {"totalDirs": 0, "dirs_with_norm": 0, "ratio": 0.0}
         }"#;
         assert!(serde_json::from_str::<NormScanResponse>(raw).is_err());
+    }
+
+    #[test]
+    fn compatibility_parses_handshakes_with_and_without_conformance_suites() {
+        let primary = r#"
+            "conformance": {
+                "bundleApi": "norm-spec/contract-bundle/v1",
+                "reportApi": "norm-spec/conformance/v1",
+                "suite": "norm-spec/a1-cli/v1",
+                "caseCount": 82,
+                "contractDigest": "sha256:a1"
+            }"#;
+        let head = r#"{
+            "apiVersion": "norm-spec/compatibility/v1",
+            "product": {"name": "norm-spec", "version": "0.1.0"},
+            "formats": ["norm-spec/a1"],
+            "rustApi": {"id": "norm-spec/rust-api/v1", "package": "norm-spec", "version": "0.1.0"},
+            "machineApis": ["norm-spec/collect/v1"],
+        "#;
+        let legacy: NormCompatibility = serde_json::from_str(&format!("{head}{primary}}}"))
+            .unwrap_or_else(|error| panic!("0.1.0 handshake should parse: {error}"));
+        assert!(legacy.conformance_suites.is_empty());
+        assert_eq!(legacy.conformance.case_count, 82);
+
+        let batch_suite = r#",
+            "conformanceSuites": [
+                {
+                    "bundleApi": "norm-spec/contract-bundle/v1",
+                    "reportApi": "norm-spec/conformance/v1",
+                    "suite": "norm-spec/a1-cli/v1",
+                    "caseCount": 82,
+                    "contractDigest": "sha256:a1"
+                },
+                {
+                    "bundleApi": "norm-spec/contract-bundle/v1",
+                    "reportApi": "norm-spec/conformance/v1",
+                    "suite": "norm-spec/collect-v2-cli/v1",
+                    "caseCount": 24,
+                    "contractDigest": "sha256:v2"
+                }
+            ]"#;
+        let modern: NormCompatibility =
+            serde_json::from_str(&format!("{head}{primary}{batch_suite}}}"))
+                .unwrap_or_else(|error| panic!("0.2.0 handshake should parse: {error}"));
+        assert_eq!(modern.conformance, legacy.conformance);
+        assert_eq!(modern.conformance_suites.len(), 2);
+        assert_eq!(
+            modern.conformance_suites[0], modern.conformance,
+            "the primary entry repeats the conformance object"
+        );
+        assert_eq!(
+            modern.conformance_suites[1].suite,
+            "norm-spec/collect-v2-cli/v1"
+        );
+        let serialized = serde_json::to_value(&modern)
+            .unwrap_or_else(|error| panic!("handshake should serialize: {error}"));
+        assert_eq!(serialized["conformanceSuites"][1]["caseCount"], 24);
+
+        let drift = format!("{head}{primary}") + r#","unexpected": true}}"#;
+        assert!(
+            serde_json::from_str::<NormCompatibility>(&drift).is_err(),
+            "unknown handshake fields stay rejected"
+        );
+    }
+
+    #[test]
+    fn collect_v2_response_parses_the_wire_shape_and_rejects_drift() {
+        let raw = r##"{
+            "apiVersion": "norm-spec/collect/v2",
+            "root": ".",
+            "scopes": [
+                {
+                    "target": "docs/module",
+                    "norms": [
+                        {
+                            "path": "docs/module/.norm",
+                            "digest": "sha256:f8065388170823e4230f42a8a095e0041711f2178e41b46b9ec23f776af56a72",
+                            "frontmatter": {"metadata": {"layer": "fixture-module", "scope": "docs/module/", "version": "1.0"}},
+                            "body": "# Fixture module"
+                        },
+                        {"path": ".norm", "digest": "sha256:bd31cd4475f01edc01ffab322221bc4e91c3af949fde016536935506143cc0a4"}
+                    ]
+                },
+                {"target": "empty", "norms": []}
+            ]
+        }"##;
+        let response: NormCollectV2Response = serde_json::from_str(raw)
+            .unwrap_or_else(|error| panic!("collect/v2 response should parse: {error}"));
+        assert_eq!(response.api_version, NORM_COLLECT_V2_API);
+        assert_eq!(response.scopes.len(), 2);
+        let full: NormCollectedEntry = response.scopes[0].norms[0].clone();
+        assert!(!full.is_reference());
+        let layer = full
+            .frontmatter
+            .as_ref()
+            .and_then(|value| value["metadata"]["layer"].as_str());
+        assert_eq!(layer, Some("fixture-module"));
+        assert!(response.scopes[0].norms[1].is_reference());
+        assert_eq!(response.scopes[0].norms[1].body, None);
+        assert_eq!(response.scopes[1].target, "empty");
+        assert!(response.scopes[1].norms.is_empty());
+
+        let drift = r#"{"apiVersion":"norm-spec/collect/v2","root":".","scopes":[],"extra":true}"#;
+        assert!(serde_json::from_str::<NormCollectV2Response>(drift).is_err());
+        let missing_digest = r#"{"apiVersion":"norm-spec/collect/v2","root":".","scopes":[{"target":".","norms":[{"path":".norm"}]}]}"#;
+        assert!(serde_json::from_str::<NormCollectV2Response>(missing_digest).is_err());
     }
 }
