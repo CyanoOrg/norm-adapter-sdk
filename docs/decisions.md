@@ -37,3 +37,46 @@ repo hosting the SDK recreates the asymmetry that decision rejected. The
 phase plan and gates live in pi-norm-spec
 `docs/planning/wsd-sdk-convergence-plan.md`; this repository's status doc
 tracks its own execution.
+
+## D002 — Parse the collect/v2 handshake and project batch collect responses
+
+**Decision.** The SDK moves to `0.2.0` with three additive changes so an
+adapter can pin a norm-spec release that carries `collect/v2` (norm-spec
+D020/D021):
+
+1. `NormCompatibility` gains `conformanceSuites: Vec<NormConformanceIdentity>`
+   (`#[serde(default)]`, `deny_unknown_fields` kept). norm-spec `0.2.0` lists
+   every suite it ships there while the primary `conformance` object stays the
+   frozen A1 identity; without the field the strict mirror rejects that
+   handshake, so no adapter could pin such a release at all. `default` keeps
+   handshakes without the field (rc.1 and `0.1.0`) parseable.
+2. New strict mirrors `NormCollectV2Response`, `NormCollectedScope`, and
+   `NormCollectedEntry` for `norm-spec/collect/v2`: `path` and `digest` on every
+   entry, `frontmatter` and `body` only on a full entry.
+3. `MultiPromptContext::from_batch(identity, root, &NormCollectV2Response)`
+   projects one batch response into the same versioned `MultiPromptContext`
+   the adapters already render: request order, most-specific-first chains,
+   full content once, `shared` markers at reference positions. It is the
+   engine-side merge norm-spec now owns upstream. `from_collections` over N
+   `collect/v1` responses stays available, and the two must agree byte for byte
+   on the same files; that equivalence is the migration gate, locked for both
+   adapter identities. The projection carries no digests, so every existing
+   golden stays byte-identical.
+
+Fail-closed additions: `from_batch` rejects a response whose `apiVersion` is
+not `norm-spec/collect/v2` (`{product}/context/protocol`) and a reference
+entry whose path has no earlier full entry in the same response
+(`{product}/context/reference`). Content is never synthesized for a missing
+full entry and never truncated above `MAX_MULTI_PROMPT_BYTES`.
+
+**Context.** norm-spec landed `collect/v2` on 2026-11-30 and prepares
+`0.2.0-rc.1`. Both adapters compare the whole handshake for equality and parse
+it through this crate's `deny_unknown_fields` mirror, so the SDK must ship
+before either adapter bumps its upstream pin.
+
+**Rationale.** Keeping the projection output unchanged makes an adapter's
+migration one call site — replace the per-target fan-out plus
+`from_collections` with `from_batch` — verified by a byte-identical prompt,
+with host markers, reminder lifecycle, and injection idioms untouched under
+D001. An equivalence gate is stronger than recapturing goldens: it proves the
+upstream merge and the SDK merge are the same function on the same input.
