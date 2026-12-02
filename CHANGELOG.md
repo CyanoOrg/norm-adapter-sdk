@@ -5,6 +5,8 @@ preparation.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-02
+
 ### Added
 
 - `NormCompatibility.conformanceSuites` (`#[serde(default)]`): norm-spec

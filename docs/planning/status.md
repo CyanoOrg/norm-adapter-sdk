@@ -2,6 +2,12 @@
 
 ## Resume here
 
+- `0.2.0` is prepared on `release/v0.2.0` (2026-12-02) from `main` `e9f3ee7`:
+  workspace version `0.2.0` with the regenerated lockfile, `[Unreleased]`
+  promoted to `[0.2.0] - 2026-12-02`, and the four gates green on the exact
+  commit. Publication (signed tag `v0.2.0`, GitHub Release, crates.io
+  `norm-adapter-engine 0.2.0`) is a maintainer checkpoint; both adapters then
+  adopt `=0.2.0` before pinning a `collect/v2`-era norm-spec release.
 - D002 is implemented on branch `feat/collect-v2-batch-projection` (2026-12-02):
   `NormCompatibility.conformanceSuites` (`#[serde(default)]`, strict as
   before), the `collect/v2` mirrors, and `MultiPromptContext::from_batch`,
