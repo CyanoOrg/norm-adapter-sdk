@@ -2,6 +2,19 @@
 
 ## Resume here
 
+- `norm-adapter-engine` `0.2.0` is on crates.io and GitHub Releases
+  (2026-12-03) from the exact signed tagged candidate `2b594a0`: GitHub
+  verifies the `v0.2.0` signature, the tag CI run is green on the same commit,
+  the `.crate` carries `2b594a0` in `.cargo_vcs_info.json`, the registry index
+  resolves, docs.rs rendered it, and a registry-only consumer (`=0.2.0`,
+  isolated `CARGO_HOME`) projected a `collect/v2` batch through `from_batch`
+  and parsed the `0.2.0-rc.1` handshake with `conformanceSuites`.
+  [SDK 0.2.0 release](https://github.com/CyanoOrg/norm-adapter-sdk/releases/tag/v0.2.0)
+- Next: each adapter adopts `=0.2.0` and pins norm-spec `0.2.0-rc.1` under its
+  own host gates — dsh-norm-spec WS3 first (its stable line makes it the
+  natural RC soak leg for norm-spec's `v0.2.0` promotion), then pi-norm-spec
+  WS-E. Both replace the per-target fan-out plus `from_collections` with one
+  `from_batch` call per step; the migration gate is a byte-identical prompt.
 - `0.2.0` is prepared on `release/v0.2.0` (2026-12-02) from `main` `e9f3ee7`:
   workspace version `0.2.0` with the regenerated lockfile, `[Unreleased]`
   promoted to `[0.2.0] - 2026-12-02`, and the four gates green on the exact
