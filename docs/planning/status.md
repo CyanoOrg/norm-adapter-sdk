@@ -10,11 +10,12 @@
   isolated `CARGO_HOME`) projected a `collect/v2` batch through `from_batch`
   and parsed the `0.2.0-rc.1` handshake with `conformanceSuites`.
   [SDK 0.2.0 release](https://github.com/CyanoOrg/norm-adapter-sdk/releases/tag/v0.2.0)
-- Next: each adapter adopts `=0.2.0` and pins norm-spec `0.2.0-rc.1` under its
-  own host gates — dsh-norm-spec WS3 first (its stable line makes it the
-  natural RC soak leg for norm-spec's `v0.2.0` promotion), then pi-norm-spec
-  WS-E. Both replace the per-target fan-out plus `from_collections` with one
-  `from_batch` call per step; the migration gate is a byte-identical prompt.
+- DSH WS3 adopted `=0.2.0` in published `0.3.0-rc.1` with the sealed
+  norm-spec `0.2.0-rc.1` payload and the one-call batch projection.
+  Pi WS-E is the remaining adoption. Prompt equivalence and host
+  request lifecycle each have their own acceptance checks.
+  [DSH release](https://github.com/CyanoOrg/dsh-norm-spec/releases/tag/v0.3.0-rc.1)
+  · [Pi WS-E](https://github.com/CyanoOrg/pi-norm-spec/blob/main/docs/planning/beta1-readiness-plan.md#ws-e--collectv2-adoption-after-norm-spec-020)
 - `0.2.0` is prepared on `release/v0.2.0` (2026-12-02) from `main` `e9f3ee7`:
   workspace version `0.2.0` with the regenerated lockfile, `[Unreleased]`
   promoted to `[0.2.0] - 2026-12-02`, and the four gates green on the exact
@@ -40,11 +41,13 @@
   [Pi beta.3](https://github.com/CyanoOrg/pi-norm-spec/releases/tag/v0.1.0-beta.3) ·
   [DSH 0.2.3](https://github.com/CyanoOrg/dsh-norm-spec/releases/tag/v0.2.3) ·
   [DSH 0.2.5](https://github.com/CyanoOrg/dsh-norm-spec/releases/tag/v0.2.5)
-- The next SDK milestone follows norm-spec's post-stable `collect/v2`
-  release and contract fixtures. Adopt its ordered chains and shared
-  references, with golden checks for both adapter identities.
-  Host reminder lifecycle and timing remain adapter responsibilities
-  under D001.
+- Candidate follow-up after host validation. If multiple adapters need
+  structured provenance for request audit or write preparation, consider
+  exposing ordered targets and path/digest references alongside the
+  existing prompt. D002's current prompt deliberately omits digests.
+  Preserve its byte-equivalence gates under both identities. A public
+  output change needs a decision and its own compatibility evidence.
+  Hosts own target admission, expiration, and write policy under D001.
   [SDK decision records](../decisions.md)
 
 ## Extraction and first release
