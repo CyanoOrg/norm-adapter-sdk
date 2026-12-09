@@ -16,8 +16,9 @@ Execution phases are owned by pi-norm-spec
       mirrors the `collect/v2` response, and projects one batch response
       through `MultiPromptContext::from_batch`, gated by byte-for-byte
       equivalence with the `collect/v1` merge under both identities (D002).
-- [ ] Each adapter adopts `=0.2.0` and pins a `collect/v2`-era norm-spec
-      release under its own host gates (dsh-norm-spec WS3, pi-norm-spec
-      WS-E). The SDK ships first because both adapters parse the handshake
-      through this crate's strict mirror.
+- [x] dsh-norm-spec WS3 adopted `=0.2.0` and the norm-spec
+      `0.2.0-rc.1` payload in published dsh-norm-spec `0.3.0-rc.1`.
+      [DSH release](https://github.com/CyanoOrg/dsh-norm-spec/releases/tag/v0.3.0-rc.1)
+- [ ] pi-norm-spec WS-E adopts the SDK and the exact upstream
+      `collect/v2` pin with its own host gates.
 [Upstream decision records](https://github.com/CyanoOrg/norm-spec/blob/main/docs/decisions.md)
