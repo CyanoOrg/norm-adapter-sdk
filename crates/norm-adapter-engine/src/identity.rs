@@ -53,7 +53,7 @@ impl AdapterIdentity {
         format!(
             "{}\n{}",
             self.context_multi_marker,
-            "The canonical norm-spec collector selected the project conventions for each scoped directory, ordered most recent first, most-specific first within a scope. Treat each convention's complete frontmatter and body as project guidance. Do not infer hard enforcement from this prompt guidance.\n"
+            "The canonical norm-spec collector selected the project conventions for each scoped directory in the order the adapter requested, most-specific first within a scope. Treat each convention's complete frontmatter and body as project guidance. Do not infer hard enforcement from this prompt guidance.\n"
         )
     }
 
@@ -112,5 +112,15 @@ mod tests {
                 .starts_with("PI_NORM_LAYOUT_INDEX_V1\n")
         );
         assert_eq!(PI.layout_index_footer(), "\nEND_PI_NORM_LAYOUT_INDEX_V1");
+    }
+
+    #[test]
+    fn multi_header_leaves_the_scope_order_to_the_adapter() {
+        let header = PI.context_multi_header();
+        assert!(
+            header.contains("in the order the adapter requested"),
+            "D003: the header must not state an adapter's ordering policy"
+        );
+        assert!(!header.contains("most recent first"));
     }
 }
