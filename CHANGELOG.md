@@ -5,6 +5,14 @@ preparation.
 
 ## [Unreleased]
 
+### Changed
+
+- The multi-target prompt header no longer states "ordered most recent
+  first"; scopes are described as rendered "in the order the adapter
+  requested" (D003). Rendering, structure and identifiers are unchanged, so
+  adapters keep their goldens and choose their own ordering policy.
+
+
 ## [0.2.0] - 2026-12-02
 
 ### Added

@@ -80,3 +80,27 @@ migration one call site — replace the per-target fan-out plus
 with host markers, reminder lifecycle, and injection idioms untouched under
 D001. An equivalence gate is stronger than recapturing goldens: it proves the
 upstream merge and the SDK merge are the same function on the same input.
+
+## D003 — The multi-target prompt header leaves the scope order to the adapter
+
+**Decision.** The multi-target prompt header no longer states an order. It
+reads "…for each scoped directory in the order the adapter requested,
+most-specific first within a scope…", and scopes are rendered in request
+order as before. Adapters own their ordering statement: dsh-norm-spec orders
+targets deterministically (dsh-norm-spec D025) once it pins this release;
+an adapter that still requests recency order is described correctly as well.
+No field, identifier or structure changes and the projection is otherwise
+byte-identical, so this ships as a patch release.
+
+**Context.** The `0.2.0` header said "ordered most recent first" because both
+adapters then requested scopes in recency order. dsh-norm-spec D025
+(2026-12-23) makes the target order deterministic — depth, then path — and
+independent of tool completion order; under that request the sentence would
+be false, and its first half-step (an order-insensitive emission gate) already
+shipped without it.
+
+**Rationale.** The order of scopes is not an input to any rule and carries no
+contract meaning. A header that names one adapter's policy turns every other
+policy into a misstatement; leaving the order to the adapter keeps the SDK the
+single owner of rendering while the adapter stays the single owner of
+selection.
